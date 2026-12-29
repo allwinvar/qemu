@@ -20,16 +20,18 @@ jobs:
       - name: Get latest upstream tag
         id: latest
         run: |
-          TAG=$(curl -sL https://api.github.com/repos/qemu/qemu/releases/latest \
-            | jq -r '.tag_name')
+          git remote add upstream https://github.com/qemu/qemu.git 2>/dev/null \
+            || git remote set-url upstream https://github.com/qemu/qemu.git
+          git fetch upstream --tags --depth=1
+          TAG=$(git tag -l 'v*' --sort=-creatordate | head -1)
           LAST=$(cat .last-built-tag 2>/dev/null || echo "")
           if [ "$TAG" != "$LAST" ]; then
-            echo "tag=$TAG"  >> "$GITHUB_OUTPUT"
-            echo "new=true"  >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "new=true" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=$TAG"  >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
             echo "new=false" >> "$GITHUB_OUTPUT"
-          fi
+          fi   
 
       # ── Merge upstream tag into your branch ────────────────
       - name: Sync with upstream
