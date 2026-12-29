@@ -1,0 +1,88 @@
+# .github/workflows/qemu-auto-release.yml
+# Put this in YOUR fork (e.g. yourname/qemu)
+
+name: Auto-release QEMU
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── Check for new upstream stable tag ──────────────────
+      - name: Get latest upstream tag
+        id: latest
+        run: |
+          TAG=$(curl -sL https://api.github.com/repos/qemu/qemu/releases/latest \
+            | jq -r '.tag_name')
+          LAST=$(cat .last-built-tag 2>/dev/null || echo "")
+          if [ "$TAG" != "$LAST" ]; then
+            echo "tag=$TAG"  >> "$GITHUB_OUTPUT"
+            echo "new=true"  >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$TAG"  >> "$GITHUB_OUTPUT"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ── Merge upstream tag into your branch (keeps your features) ──
+      - name: Sync with upstream
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          git remote add upstream https://github.com/qemu/qemu.git
+          git fetch upstream "${{ steps.latest.outputs.tag }}"
+          git merge "upstream/${{ steps.latest.outputs.tag }}" \
+            --no-edit -m "sync: ${{ steps.latest.outputs.tag }}"
+
+      # ── Install deps ───────────────────────────────────────
+      - name: Install deps
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          sudo apt update && sudo apt install -y \
+            build-essential pkg-config ninja-build meson \
+            libglib2.0-dev libpixman-1-dev zlib1g-dev \
+            libfdt-dev libslirp-dev libcap-ng-dev
+
+      # ── Build ──────────────────────────────────────────────
+      - name: Configure & build
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          mkdir build && cd build
+          ../configure \
+            --target-list=x86_64-softmmu \
+            --enable-slirp --enable-cap-ng \
+            --disable-docs --disable-gtk --disable-sdl \
+            --static --extra-cflags="-static" \
+            --extra-ldflags="-static -Wl,--as-needed"
+          ninja
+          cp qemu-system-x86_64 ../qemu-${{ steps.latest.outputs.tag }}-x86_64-linux
+
+      # ── Release ────────────────────────────────────────────
+      - name: Create release
+        if: steps.latest.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.latest.outputs.tag }}"
+          gh release create "${TAG}-custom" \
+            "qemu-${TAG}-x86_64-linux" \
+            --title "QEMU ${TAG#v} + my features" \
+            --notes "Static ELF, built from fork with custom patches."
+
+      # ── State ──────────────────────────────────────────────
+      - name: Save tag
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          echo "${{ steps.latest.outputs.tag }}" > .last-built-tag
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .last-built-tag
+          git commit -m "built: ${{ steps.latest.outputs.tag }}"
+          git push   
