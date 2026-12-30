@@ -42,12 +42,11 @@ jobs:
             echo "new=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # ── Merge upstream tag into your branch ────────────────
-      - name: Sync with upstream
+      # ── Checkout upstream tag ──────────────────────────────
+      - name: Checkout tag
         if: steps.latest.outputs.new == 'true'
         run: |
-          git merge "${{ steps.latest.outputs.tag }}" \
-            --no-edit -m "sync: ${{ steps.latest.outputs.tag }}"
+          git checkout "${{ steps.latest.outputs.tag }}"   
 
       # ── Install deps ───────────────────────────────────────
       - name: Install deps
