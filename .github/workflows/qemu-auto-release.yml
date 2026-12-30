@@ -74,11 +74,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.latest.outputs.tag }}"
-          gh release create "${TAG}-custom" \
+          gh release create --repo allwinvar/qemu "${TAG}-custom" \
             "qemu-${TAG}-x86_64-linux" \
             --title "QEMU ${TAG#v} + my features" \
-            --notes "Dynamically-linked ELF, built from fork with custom patches."
-
+            --notes "Dynamically-linked ELF, built from fork with custom patches."   
       # ── State ──────────────────────────────────────────────
       - name: Save tag
         if: steps.latest.outputs.new == 'true'
