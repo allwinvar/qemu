@@ -18,6 +18,13 @@ jobs:
         with:
           fetch-depth: 0          # ← FIX 1: full history
 
+
+      - name: Set git identity
+        run: |
+         git config user.name "github-actions[bot]"
+         git config user.email "github-actions[bot]@users.noreply.github.com" 
+
+      
       # ── Check for new upstream stable tag ──────────────────
       - name: Get latest upstream tag
         id: latest
