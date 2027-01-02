@@ -1,0 +1,90 @@
+# .github/workflows/qemu-auto-release.yml
+
+name: Auto-release QEMU
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # ← FIX 1: full history
+
+      # ── Check for new upstream stable tag ──────────────────
+      - name: Get latest upstream tag
+        id: latest
+        run: |
+          git remote add upstream https://github.com/qemu/qemu.git 2>/dev/null \
+            || git remote set-url upstream https://github.com/qemu/qemu.git
+          git fetch upstream --tags          # ← FIX 2: no --depth=1
+          TAG=$(git tag -l 'v*' --sort=-creatordate | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)   
+          LAST=$(cat .last-built-tag 2>/dev/null || echo "")
+          if [ "$TAG" != "$LAST" ]; then
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ── Merge upstream tag into your branch ────────────────
+      - name: Sync with upstream
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          git merge "${{ steps.latest.outputs.tag }}" \
+            --no-edit -m "sync: ${{ steps.latest.outputs.tag }}"
+
+      # ── Install deps ───────────────────────────────────────
+      - name: Install deps
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          sudo apt update && sudo apt install -y \
+            build-essential pkg-config ninja-build meson \
+            libglib2.0-dev libpixman-1-dev zlib1g-dev \
+            libfdt-dev libslirp-dev libcap-ng-dev
+
+      # ── Build ──────────────────────────────────────────────
+      - name: Configure & build
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          mkdir build && cd build
+          ../configure \
+            --target-list=x86_64-softmmu \
+            --enable-slirp --enable-cap-ng \
+            --disable-docs --disable-gtk --disable-sdl
+          ninja
+          TAG="${{ steps.latest.outputs.tag }}"
+          cp qemu-system-x86_64 ../qemu-${TAG#v}-x86_64-linux
+
+      # ── Release ────────────────────────────────────────────
+      - name: Create release
+        if: steps.latest.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.latest.outputs.tag }}"
+          VER="${TAG#v}"
+          gh release create "v${VER}-allwinvar.1" \
+            "qemu-${VER}-x86_64-linux" \
+            --title "QEMU ${VER} (allwinvar fork)" \
+            --notes "Based on upstream ${TAG}." \
+            --latest
+
+      # ── State ──────────────────────────────────────────────
+      - name: Save tag
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          echo "${{ steps.latest.outputs.tag }}" > .last-built-tag
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .last-built-tag
+          git commit -m "built: ${{ steps.latest.outputs.tag }}"
+          git push   

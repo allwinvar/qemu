@@ -1,0 +1,103 @@
+name: Auto-release QEMU (libc2.41)
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install git
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      # ── Check for new upstream stable tag ──────────────────
+      - name: Get latest upstream tag
+        id: latest
+        run: |
+          git remote add upstream https://github.com/qemu/qemu.git 2>/dev/null \
+            || git remote set-url upstream https://github.com/qemu/qemu.git
+          git fetch upstream --tags --depth=1
+          TAG=$(git tag -l 'v*' --sort=-creatordate | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+          LAST=$(cat .last-built-tag 2>/dev/null || echo "")
+          if [ "$TAG" != "$LAST" ]; then
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ── Checkout upstream tag ──────────────────────────────
+      - name: Checkout tag
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          TAG="${{ steps.latest.outputs.tag }}"
+          git fetch upstream "$TAG" --depth=1
+          git checkout "$TAG"
+
+      # ── Install deps ───────────────────────────────────────
+      - name: Install deps
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends \
+            build-essential pkg-config ninja-build meson \
+            libglib2.0-dev libpixman-1-dev zlib1g-dev \
+            libfdt-dev libslirp-dev libcap-ng-dev
+
+      # ── Build ──────────────────────────────────────────────
+      - name: Configure & build
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          mkdir build && cd build
+          ../configure \
+            --target-list=x86_64-softmmu \
+            --enable-slirp --enable-cap-ng \
+            --disable-docs --disable-gtk --disable-sdl
+          ninja
+          TAG="${{ steps.latest.outputs.tag }}"
+          cp qemu-system-x86_64 ../qemu-${TAG#v}-x86_64-linux
+
+      # ── Release ────────────────────────────────────────────
+      - name: Create release
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          apt-get update && apt-get install -y curl ca-certificates
+          curl -sL https://github.com/cli/cli/releases/download/v2.62.0/gh_2.62.0_linux_amd64.tar.gz \
+            | tar xz -C /usr/local/bin --strip-components=2 gh_2.62.0_linux_amd64/bin/gh
+          TAG="${{ steps.latest.outputs.tag }}"
+          VER="${TAG#v}"
+          gh release create --repo allwinvar/qemu "${TAG}-custom" \
+            "qemu-${VER}-x86_64-linux" \
+            --title "QEMU ${VER} (allwinvar fork)" \
+            --notes "Dynamically-linked ELF (glibc 2.41), built from fork with custom patches."
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # ── State ──────────────────────────────────────────────
+      - name: Save tag
+        if: steps.latest.outputs.new == 'true'
+        run: |
+          git checkout master
+          echo "${{ steps.latest.outputs.tag }}" > .last-built-tag
+          git add .last-built-tag
+          git commit -m "built: ${{ steps.latest.outputs.tag }}"
+          git remote set-url origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   
