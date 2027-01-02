@@ -19,7 +19,8 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1   
+          fetch-depth: 1
+          ref: master   
 
       - name: Set git identity
         run: |
